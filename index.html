@@ -4,220 +4,287 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>価格メモ</title>
-  <meta name="description" content="スーパーの価格を記録して比較するアプリ" />
   <meta name="theme-color" content="#2e7d32" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="価格メモ" />
   <link rel="manifest" href="manifest.json" />
-  <!-- Apple Touch Icon (inline SVG converted via data URI) -->
   <link rel="apple-touch-icon" href="icon.png" />
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body { font-family: 'Hiragino Sans', 'Meiryo', sans-serif; background: #f5f7fa; }
-  </style>
+  <style>* { box-sizing: border-box; margin: 0; padding: 0; } body { font-family: 'Hiragino Sans', 'Meiryo', sans-serif; background: #f5f7fa; }</style>
 </head>
 <body>
-  <div id="root"></div>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
-  <script type="text/babel">
-    const { useState, useEffect } = React;
+<div id="root"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+<script type="text/babel">
+const { useState, useEffect } = React;
+const KEY = "price_memo_v2";
 
-    const STORES_KEY = "price_memo_data";
+function load() {
+  try { const r = localStorage.getItem(KEY); return r ? JSON.parse(r) : null; } catch { return null; }
+}
+function save(data) {
+  try { localStorage.setItem(KEY, JSON.stringify(data)); } catch {}
+}
 
-    function loadData() {
-      try {
-        const raw = localStorage.getItem(STORES_KEY);
-        return raw ? JSON.parse(raw) : [];
-      } catch { return []; }
+// data shape: { records: [...], productSettings: { [productName]: { amount: 100, unit: "g" } } }
+const SAMPLE_RECORDS = [
+  { id: 1, product: "牛乳 1L", store: "業務スーパー", price: 148, date: "2026-06-01", amount: 1000, unit: "ml" },
+  { id: 2, product: "牛乳 1L", store: "マルエツ",    price: 178, date: "2026-06-03", amount: 1000, unit: "ml" },
+  { id: 3, product: "鶏むね肉", store: "業務スーパー", price: 198, date: "2026-06-01", amount: 300, unit: "g" },
+  { id: 4, product: "鶏むね肉", store: "ライフ",      price: 238, date: "2026-06-05", amount: 300, unit: "g" },
+];
+const SAMPLE_SETTINGS = {
+  "牛乳 1L":  { amount: 1000, unit: "ml" },
+  "鶏むね肉": { amount: 300,  unit: "g"  },
+};
+
+const UNITS = ["g", "ml", "kg", "L"];
+const BASE = { g: 100, ml: 100, kg: 0.1, L: 0.1 };
+const BASE_LABEL = { g: "100g", ml: "100ml", kg: "100g", L: "100ml" };
+
+function unitPer(price, amount, unit) {
+  if (!amount || amount <= 0) return null;
+  // normalize to base unit (g→100g, ml→100ml, kg→100g, L→100ml)
+  const factor = BASE[unit] / amount * (unit === "kg" ? 1000 : unit === "L" ? 1000 : 1);
+  return Math.round(price * factor);
+}
+
+function App() {
+  const stored = load();
+  const [records, setRecords]   = useState(stored?.records   || SAMPLE_RECORDS);
+  const [settings, setSettings] = useState(stored?.productSettings || SAMPLE_SETTINGS);
+  const [view, setView]   = useState("compare");
+  const [search, setSearch] = useState("");
+  const [editId, setEditId] = useState(null);
+  const today = new Date().toISOString().slice(0, 10);
+  const [form, setForm] = useState({ product: "", store: "", price: "", date: today, amount: "", unit: "g" });
+
+  useEffect(() => { save({ records, productSettings: settings }); }, [records, settings]);
+
+  // When product name changes in form, prefill amount/unit from settings
+  function handleProductChange(val) {
+    const s = settings[val];
+    setForm(f => ({ ...f, product: val, amount: s ? String(s.amount) : f.amount, unit: s ? s.unit : f.unit }));
+  }
+
+  function handleSave() {
+    if (!form.product.trim() || !form.store.trim() || !form.price) return;
+    const rec = { ...form, price: Number(form.price), amount: Number(form.amount) || 0, id: editId ?? Date.now() };
+    if (editId !== null) {
+      setRecords(r => r.map(x => x.id === editId ? rec : x));
+      setEditId(null);
+    } else {
+      setRecords(r => [...r, rec]);
     }
-
-    function saveData(records) {
-      try { localStorage.setItem(STORES_KEY, JSON.stringify(records)); } catch {}
+    // update product default settings
+    if (form.amount) {
+      setSettings(s => ({ ...s, [form.product]: { amount: Number(form.amount), unit: form.unit } }));
     }
+    setForm({ product: "", store: "", price: "", date: today, amount: "", unit: "g" });
+    setView("compare");
+  }
 
-    const SAMPLE = [
-      { id: 1, product: "牛乳 1L", store: "業務スーパー", price: 148, date: "2026-06-01" },
-      { id: 2, product: "牛乳 1L", store: "マルエツ", price: 178, date: "2026-06-03" },
-      { id: 3, product: "卵 10個", store: "業務スーパー", price: 198, date: "2026-06-01" },
-      { id: 4, product: "卵 10個", store: "ライフ", price: 238, date: "2026-06-05" },
-    ];
+  function handleEdit(rec) {
+    setForm({ product: rec.product, store: rec.store, price: String(rec.price), date: rec.date, amount: String(rec.amount || ""), unit: rec.unit || "g" });
+    setEditId(rec.id);
+    setView("add");
+  }
 
-    function App() {
-      const [records, setRecords] = useState(() => {
-        const d = loadData();
-        return d.length ? d : SAMPLE;
-      });
-      const [form, setForm] = useState({ product: "", store: "", price: "", date: new Date().toISOString().slice(0, 10) });
-      const [search, setSearch] = useState("");
-      const [view, setView] = useState("compare");
-      const [editId, setEditId] = useState(null);
+  function handleDelete(id) {
+    setRecords(r => r.filter(x => x.id !== id));
+  }
 
-      useEffect(() => { saveData(records); }, [records]);
+  const products = [...new Set(records.map(r => r.product))].filter(p =>
+    p.toLowerCase().includes(search.toLowerCase())
+  );
 
-      const products = [...new Set(records.map(r => r.product))].filter(p =>
-        p.toLowerCase().includes(search.toLowerCase())
-      );
+  const s = { fontFamily: "'Hiragino Sans','Meiryo',sans-serif" };
 
-      function handleSave() {
-        if (!form.product.trim() || !form.store.trim() || !form.price) return;
-        if (editId !== null) {
-          setRecords(r => r.map(rec => rec.id === editId ? { ...rec, ...form, price: Number(form.price) } : rec));
-          setEditId(null);
-        } else {
-          setRecords(r => [...r, { ...form, price: Number(form.price), id: Date.now() }]);
-        }
-        setForm(f => ({ product: "", store: "", price: "", date: f.date }));
-        setView("compare");
-      }
+  return (
+    <div style={{ ...s, background: "#f5f7fa", minHeight: "100vh", maxWidth: 480, margin: "0 auto", paddingBottom: 80 }}>
+      {/* Header */}
+      <div style={{ background: "#2e7d32", padding: "18px 20px 14px", position: "sticky", top: 0, zIndex: 10 }}>
+        <div style={{ color: "#a5d6a7", fontSize: 11, letterSpacing: 2, marginBottom: 4 }}>KAKAKU MEMO</div>
+        <input value={search} onChange={e => setSearch(e.target.value)} placeholder="商品を検索…"
+          style={{ width: "100%", padding: "8px 12px", borderRadius: 8, border: "none", fontSize: 14, background: "#1b5e20", color: "#fff", outline: "none" }} />
+      </div>
 
-      function handleEdit(rec) {
-        setForm({ product: rec.product, store: rec.store, price: String(rec.price), date: rec.date });
-        setEditId(rec.id);
-        setView("add");
-      }
+      {/* Tabs */}
+      <div style={{ display: "flex", background: "#fff", borderBottom: "1px solid #e0e0e0" }}>
+        {[["compare","比較"],["log","記録一覧"],["add", editId !== null ? "編集" : "追加"]].map(([k, l]) => (
+          <button key={k} onClick={() => setView(k)} style={{
+            flex: 1, padding: "12px 0", border: "none", background: "none", fontSize: 13, fontWeight: 600,
+            color: view === k ? "#2e7d32" : "#999",
+            borderBottom: view === k ? "2px solid #2e7d32" : "2px solid transparent", cursor: "pointer"
+          }}>{l}</button>
+        ))}
+      </div>
 
-      function handleDelete(id) {
-        setRecords(r => r.filter(rec => rec.id !== id));
-      }
+      <div style={{ padding: 16 }}>
 
-      return (
-        <div style={{ fontFamily: "'Hiragino Sans', 'Meiryo', sans-serif", background: "#f5f7fa", minHeight: "100vh", maxWidth: 480, margin: "0 auto", paddingBottom: 80 }}>
-          <div style={{ background: "#2e7d32", padding: "18px 20px 14px", position: "sticky", top: 0, zIndex: 10 }}>
-            <div style={{ color: "#a5d6a7", fontSize: 11, letterSpacing: 2, marginBottom: 2 }}>KAKAKU MEMO</div>
-            <input
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-              placeholder="商品を検索…"
-              style={{ width: "100%", padding: "8px 12px", borderRadius: 8, border: "none", fontSize: 14, background: "#1b5e20", color: "#fff", outline: "none" }}
-            />
-          </div>
-
-          <div style={{ display: "flex", background: "#fff", borderBottom: "1px solid #e0e0e0" }}>
-            {[["compare", "比較"], ["log", "記録一覧"], ["add", editId !== null ? "編集" : "追加"]].map(([key, label]) => (
-              <button key={key} onClick={() => setView(key)} style={{
-                flex: 1, padding: "12px 0", border: "none", background: "none", fontSize: 13, fontWeight: 600,
-                color: view === key ? "#2e7d32" : "#999",
-                borderBottom: view === key ? "2px solid #2e7d32" : "2px solid transparent",
-                cursor: "pointer"
-              }}>{label}</button>
-            ))}
-          </div>
-
-          <div style={{ padding: "16px" }}>
-            {view === "compare" && (
-              <>
-                {products.length === 0 && (
-                  <div style={{ textAlign: "center", color: "#999", marginTop: 60, fontSize: 14 }}>
-                    {search ? "該当商品なし" : "「追加」から価格を記録しよう"}
-                  </div>
-                )}
-                {products.map(product => {
-                  const recs = records.filter(r => r.product === product).sort((a, b) => a.price - b.price);
-                  const min = recs[0].price;
-                  const max = recs[recs.length - 1].price;
-                  return (
-                    <div key={product} style={{ background: "#fff", borderRadius: 12, marginBottom: 14, overflow: "hidden", boxShadow: "0 1px 4px rgba(0,0,0,0.08)" }}>
-                      <div style={{ padding: "12px 16px 8px", borderBottom: "1px solid #f0f0f0" }}>
-                        <div style={{ fontWeight: 700, fontSize: 15, color: "#1a1a1a" }}>{product}</div>
-                        <div style={{ fontSize: 12, color: "#888", marginTop: 2 }}>{recs.length}店舗 · 差額 ¥{max - min}</div>
-                      </div>
-                      {recs.map((rec, i) => (
-                        <div key={rec.id} style={{ display: "flex", alignItems: "center", padding: "10px 16px", background: i === 0 ? "#f1f8e9" : "#fff", borderBottom: "1px solid #f5f5f5" }}>
-                          {i === 0 ? <span style={{ fontSize: 14, marginRight: 6 }}>🏆</span> : <span style={{ width: 20, marginRight: 6 }} />}
-                          <div style={{ flex: 1 }}>
-                            <div style={{ fontSize: 14, fontWeight: i === 0 ? 700 : 400, color: "#333" }}>{rec.store}</div>
-                            <div style={{ fontSize: 11, color: "#aaa" }}>{rec.date}</div>
-                          </div>
-                          <div style={{ fontSize: 17, fontWeight: 700, color: i === 0 ? "#2e7d32" : "#555" }}>¥{rec.price}</div>
-                          {recs.length > 1 && i > 0 && (
-                            <div style={{ fontSize: 11, color: "#e53935", marginLeft: 6 }}>+¥{rec.price - min}</div>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  );
-                })}
-              </>
-            )}
-
-            {view === "log" && (
-              <>
-                {[...records].sort((a, b) => b.date.localeCompare(a.date)).map(rec => (
-                  <div key={rec.id} style={{ background: "#fff", borderRadius: 10, marginBottom: 10, padding: "12px 16px", boxShadow: "0 1px 3px rgba(0,0,0,0.07)", display: "flex", alignItems: "center" }}>
-                    <div style={{ flex: 1 }}>
-                      <div style={{ fontWeight: 600, fontSize: 14 }}>{rec.product}</div>
-                      <div style={{ fontSize: 13, color: "#666", marginTop: 2 }}>{rec.store} · {rec.date}</div>
-                    </div>
-                    <div style={{ fontSize: 16, fontWeight: 700, color: "#2e7d32", marginRight: 12 }}>¥{rec.price}</div>
-                    <button onClick={() => handleEdit(rec)} style={{ border: "none", background: "#e8f5e9", color: "#2e7d32", borderRadius: 6, padding: "5px 10px", fontSize: 12, cursor: "pointer", marginRight: 6 }}>編集</button>
-                    <button onClick={() => handleDelete(rec.id)} style={{ border: "none", background: "#ffebee", color: "#c62828", borderRadius: 6, padding: "5px 10px", fontSize: 12, cursor: "pointer" }}>削除</button>
-                  </div>
-                ))}
-                {records.length === 0 && <div style={{ textAlign: "center", color: "#999", marginTop: 60, fontSize: 14 }}>記録がありません</div>}
-              </>
-            )}
-
-            {view === "add" && (
-              <div style={{ background: "#fff", borderRadius: 14, padding: "20px", boxShadow: "0 1px 4px rgba(0,0,0,0.08)" }}>
-                <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 18, color: "#1a1a1a" }}>{editId !== null ? "価格を編集" : "価格を記録する"}</div>
-                {[
-                  ["商品名", "product", "text", "例: 牛乳 1L"],
-                  ["お店", "store", "text", "例: 業務スーパー"],
-                  ["価格 (円)", "price", "number", "例: 148"],
-                  ["日付", "date", "date", ""],
-                ].map(([label, key, type, placeholder]) => (
-                  <div key={key} style={{ marginBottom: 16 }}>
-                    <div style={{ fontSize: 12, fontWeight: 600, color: "#666", marginBottom: 5 }}>{label}</div>
-                    <input
-                      type={type}
-                      value={form[key]}
-                      placeholder={placeholder}
-                      onChange={e => setForm(f => ({ ...f, [key]: e.target.value }))}
-                      style={{ width: "100%", padding: "10px 12px", borderRadius: 8, border: "1px solid #e0e0e0", fontSize: 15, outline: "none" }}
-                    />
-                  </div>
-                ))}
-                {form.product.length > 0 && (
-                  <div style={{ marginBottom: 16 }}>
-                    <div style={{ fontSize: 11, color: "#aaa", marginBottom: 5 }}>既存の商品名から選ぶ</div>
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                      {[...new Set(records.map(r => r.product))].filter(p => p.includes(form.product) && p !== form.product).map(p => (
-                        <button key={p} onClick={() => setForm(f => ({ ...f, product: p }))}
-                          style={{ padding: "4px 10px", borderRadius: 20, border: "1px solid #c8e6c9", background: "#f1f8e9", color: "#2e7d32", fontSize: 12, cursor: "pointer" }}>{p}</button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-                <button onClick={handleSave} style={{ width: "100%", padding: "13px", background: "#2e7d32", color: "#fff", border: "none", borderRadius: 10, fontSize: 15, fontWeight: 700, cursor: "pointer", marginTop: 4 }}>
-                  {editId !== null ? "更新する" : "記録する"}
-                </button>
-                {editId !== null && (
-                  <button onClick={() => { setEditId(null); setForm({ product: "", store: "", price: "", date: new Date().toISOString().slice(0, 10) }); setView("compare"); }}
-                    style={{ width: "100%", padding: "11px", background: "none", color: "#999", border: "none", fontSize: 14, cursor: "pointer", marginTop: 8 }}>キャンセル</button>
-                )}
+        {/* 比較 */}
+        {view === "compare" && (
+          <>
+            {products.length === 0 && (
+              <div style={{ textAlign: "center", color: "#999", marginTop: 60, fontSize: 14 }}>
+                {search ? "該当商品なし" : "「追加」から価格を記録しよう"}
               </div>
             )}
+            {products.map(product => {
+              const recs = records.filter(r => r.product === product);
+              const hasUnit = recs.some(r => r.amount > 0);
+              const unitLabel = hasUnit ? BASE_LABEL[recs.find(r => r.amount > 0)?.unit || "g"] : null;
+              // sort by unit price if available, else by price
+              const sorted = [...recs].sort((a, b) => {
+                const ua = hasUnit ? unitPer(a.price, a.amount, a.unit) : a.price;
+                const ub = hasUnit ? unitPer(b.price, b.amount, b.unit) : b.price;
+                return (ua ?? 9999) - (ub ?? 9999);
+              });
+              const minUnit = hasUnit ? unitPer(sorted[0].price, sorted[0].amount, sorted[0].unit) : null;
+              return (
+                <div key={product} style={{ background: "#fff", borderRadius: 12, marginBottom: 14, overflow: "hidden", boxShadow: "0 1px 4px rgba(0,0,0,0.08)" }}>
+                  <div style={{ padding: "12px 16px 8px", borderBottom: "1px solid #f0f0f0", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: 15 }}>{product}</div>
+                      <div style={{ fontSize: 12, color: "#888", marginTop: 2 }}>{sorted.length}店舗{hasUnit ? ` · ${unitLabel}単価で比較` : ""}</div>
+                    </div>
+                  </div>
+                  {sorted.map((rec, i) => {
+                    const up = rec.amount > 0 ? unitPer(rec.price, rec.amount, rec.unit) : null;
+                    const isTop = i === 0;
+                    return (
+                      <div key={rec.id} style={{ display: "flex", alignItems: "center", padding: "10px 16px", background: isTop ? "#f1f8e9" : "#fff", borderBottom: "1px solid #f5f5f5" }}>
+                        {isTop ? <span style={{ fontSize: 14, marginRight: 6 }}>🏆</span> : <span style={{ width: 20, marginRight: 6 }} />}
+                        <div style={{ flex: 1 }}>
+                          <div style={{ fontSize: 14, fontWeight: isTop ? 700 : 400, color: "#333" }}>{rec.store}</div>
+                          <div style={{ fontSize: 11, color: "#aaa" }}>{rec.date}{rec.amount > 0 ? ` · ${rec.amount}${rec.unit}` : ""}</div>
+                        </div>
+                        <div style={{ textAlign: "right" }}>
+                          <div style={{ fontSize: 16, fontWeight: 700, color: isTop ? "#2e7d32" : "#555" }}>¥{rec.price}</div>
+                          {up !== null && (
+                            <div style={{ fontSize: 12, color: isTop ? "#388e3c" : "#999" }}>
+                              {unitLabel} ¥{up}
+                              {!isTop && minUnit !== null && <span style={{ color: "#e53935" }}> (+¥{up - minUnit})</span>}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </>
+        )}
+
+        {/* 記録一覧 */}
+        {view === "log" && (
+          <>
+            {[...records].sort((a, b) => b.date.localeCompare(a.date)).map(rec => (
+              <div key={rec.id} style={{ background: "#fff", borderRadius: 10, marginBottom: 10, padding: "12px 16px", boxShadow: "0 1px 3px rgba(0,0,0,0.07)", display: "flex", alignItems: "center" }}>
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontWeight: 600, fontSize: 14 }}>{rec.product}</div>
+                  <div style={{ fontSize: 13, color: "#666", marginTop: 2 }}>
+                    {rec.store} · {rec.date}
+                    {rec.amount > 0 && <span style={{ color: "#aaa" }}> · {rec.amount}{rec.unit}</span>}
+                  </div>
+                </div>
+                <div style={{ textAlign: "right", marginRight: 10 }}>
+                  <div style={{ fontSize: 15, fontWeight: 700, color: "#2e7d32" }}>¥{rec.price}</div>
+                  {rec.amount > 0 && (
+                    <div style={{ fontSize: 11, color: "#999" }}>{BASE_LABEL[rec.unit]} ¥{unitPer(rec.price, rec.amount, rec.unit)}</div>
+                  )}
+                </div>
+                <button onClick={() => handleEdit(rec)} style={{ border: "none", background: "#e8f5e9", color: "#2e7d32", borderRadius: 6, padding: "5px 10px", fontSize: 12, cursor: "pointer", marginRight: 6 }}>編集</button>
+                <button onClick={() => handleDelete(rec.id)} style={{ border: "none", background: "#ffebee", color: "#c62828", borderRadius: 6, padding: "5px 10px", fontSize: 12, cursor: "pointer" }}>削除</button>
+              </div>
+            ))}
+            {records.length === 0 && <div style={{ textAlign: "center", color: "#999", marginTop: 60, fontSize: 14 }}>記録がありません</div>}
+          </>
+        )}
+
+        {/* 追加・編集フォーム */}
+        {view === "add" && (
+          <div style={{ background: "#fff", borderRadius: 14, padding: 20, boxShadow: "0 1px 4px rgba(0,0,0,0.08)" }}>
+            <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 18 }}>{editId !== null ? "価格を編集" : "価格を記録する"}</div>
+
+            {/* 商品名 */}
+            <div style={{ marginBottom: 16 }}>
+              <div style={{ fontSize: 12, fontWeight: 600, color: "#666", marginBottom: 5 }}>商品名</div>
+              <input value={form.product} placeholder="例: 鶏むね肉" onChange={e => handleProductChange(e.target.value)}
+                style={{ width: "100%", padding: "10px 12px", borderRadius: 8, border: "1px solid #e0e0e0", fontSize: 15, outline: "none" }} />
+              {form.product.length > 0 && (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+                  {[...new Set(records.map(r => r.product))].filter(p => p.includes(form.product) && p !== form.product).map(p => (
+                    <button key={p} onClick={() => handleProductChange(p)}
+                      style={{ padding: "4px 10px", borderRadius: 20, border: "1px solid #c8e6c9", background: "#f1f8e9", color: "#2e7d32", fontSize: 12, cursor: "pointer" }}>{p}</button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* お店 */}
+            <div style={{ marginBottom: 16 }}>
+              <div style={{ fontSize: 12, fontWeight: 600, color: "#666", marginBottom: 5 }}>お店</div>
+              <input value={form.store} placeholder="例: 業務スーパー" onChange={e => setForm(f => ({ ...f, store: e.target.value }))}
+                style={{ width: "100%", padding: "10px 12px", borderRadius: 8, border: "1px solid #e0e0e0", fontSize: 15, outline: "none" }} />
+            </div>
+
+            {/* 価格 */}
+            <div style={{ marginBottom: 16 }}>
+              <div style={{ fontSize: 12, fontWeight: 600, color: "#666", marginBottom: 5 }}>価格 (円)</div>
+              <input type="number" value={form.price} placeholder="例: 198" onChange={e => setForm(f => ({ ...f, price: e.target.value }))}
+                style={{ width: "100%", padding: "10px 12px", borderRadius: 8, border: "1px solid #e0e0e0", fontSize: 15, outline: "none" }} />
+            </div>
+
+            {/* 量 + 単位 */}
+            <div style={{ marginBottom: 16 }}>
+              <div style={{ fontSize: 12, fontWeight: 600, color: "#666", marginBottom: 5 }}>内容量（換算に使用）</div>
+              <div style={{ display: "flex", gap: 8 }}>
+                <input type="number" value={form.amount} placeholder="例: 300" onChange={e => setForm(f => ({ ...f, amount: e.target.value }))}
+                  style={{ flex: 1, padding: "10px 12px", borderRadius: 8, border: "1px solid #e0e0e0", fontSize: 15, outline: "none" }} />
+                <select value={form.unit} onChange={e => setForm(f => ({ ...f, unit: e.target.value }))}
+                  style={{ padding: "10px 12px", borderRadius: 8, border: "1px solid #e0e0e0", fontSize: 15, background: "#fff", outline: "none" }}>
+                  {UNITS.map(u => <option key={u} value={u}>{u}</option>)}
+                </select>
+              </div>
+              {form.price && form.amount && (
+                <div style={{ marginTop: 8, padding: "8px 12px", background: "#f1f8e9", borderRadius: 8, fontSize: 13, color: "#388e3c" }}>
+                  → {BASE_LABEL[form.unit]}あたり ¥{unitPer(Number(form.price), Number(form.amount), form.unit)}
+                </div>
+              )}
+            </div>
+
+            {/* 日付 */}
+            <div style={{ marginBottom: 20 }}>
+              <div style={{ fontSize: 12, fontWeight: 600, color: "#666", marginBottom: 5 }}>日付</div>
+              <input type="date" value={form.date} onChange={e => setForm(f => ({ ...f, date: e.target.value }))}
+                style={{ width: "100%", padding: "10px 12px", borderRadius: 8, border: "1px solid #e0e0e0", fontSize: 15, outline: "none" }} />
+            </div>
+
+            <button onClick={handleSave} style={{ width: "100%", padding: 13, background: "#2e7d32", color: "#fff", border: "none", borderRadius: 10, fontSize: 15, fontWeight: 700, cursor: "pointer" }}>
+              {editId !== null ? "更新する" : "記録する"}
+            </button>
+            {editId !== null && (
+              <button onClick={() => { setEditId(null); setForm({ product: "", store: "", price: "", date: today, amount: "", unit: "g" }); setView("compare"); }}
+                style={{ width: "100%", padding: 11, background: "none", color: "#999", border: "none", fontSize: 14, cursor: "pointer", marginTop: 8 }}>キャンセル</button>
+            )}
           </div>
+        )}
+      </div>
 
-          {view !== "add" && (
-            <button onClick={() => { setEditId(null); setForm(f => ({ ...f, product: "", store: "", price: "" })); setView("add"); }}
-              style={{ position: "fixed", bottom: 24, right: 24, width: 56, height: 56, borderRadius: 28, background: "#2e7d32", color: "#fff", border: "none", fontSize: 28, cursor: "pointer", boxShadow: "0 4px 12px rgba(46,125,50,0.4)", display: "flex", alignItems: "center", justifyContent: "center" }}>+</button>
-          )}
-        </div>
-      );
-    }
+      {view !== "add" && (
+        <button onClick={() => { setEditId(null); setForm(f => ({ ...f, product: "", store: "", price: "", amount: "", unit: "g" })); setView("add"); }}
+          style={{ position: "fixed", bottom: 24, right: 24, width: 56, height: 56, borderRadius: 28, background: "#2e7d32", color: "#fff", border: "none", fontSize: 28, cursor: "pointer", boxShadow: "0 4px 12px rgba(46,125,50,0.4)", display: "flex", alignItems: "center", justifyContent: "center" }}>+</button>
+      )}
+    </div>
+  );
+}
 
-    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
-
-    // Service Worker登録
-    if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('sw.js');
-      });
-    }
-  </script>
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('sw.js'));
+</script>
 </body>
 </html>
